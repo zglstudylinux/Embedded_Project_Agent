@@ -9,6 +9,7 @@
     "experimentalDecorators": true,
     "declaration": false,
     "outDir": "./dist",
+    "rootDir": "./src",
     "baseUrl": "./",
     "paths": {
       "@/*": ["./src/*"]
@@ -16,6 +17,6 @@
     "strictPropertyInitialization": false,
     "noUncheckedIndexedAccess": false
   },
-  "include": ["src/**/*.ts", "prisma/**/*.ts"],
-  "exclude": ["node_modules", "dist"]
+  "include": ["src/**/*.ts"],
+  "exclude": ["node_modules", "dist", "test"]
 }

@@ -50,3 +50,11 @@ Thumbs.db
 
 # ---- 工具 ----
 .zcode/
+
+# ---- WSL 环境 ----
+scripts/setup-docker-wsl.sh
+scripts/config-docker-mirror.sh
+scripts/start-infra.sh
+scripts/ensure-infra.sh
+scripts/wsl-keepalive.ps1
+scripts/sync-wsl-ip.ps1

@@ -34,6 +34,17 @@ export class ContentService {
     pageSize?: number;
     includeDrafts?: boolean;
   }) {
+    return this.prisma.withRetry(() => this.listInner(params));
+  }
+
+  private async listInner(params: {
+    type: ContentType;
+    q?: string;
+    category?: string;
+    page?: number;
+    pageSize?: number;
+    includeDrafts?: boolean;
+  }) {
     const page = Math.max(1, params.page ?? 1);
     const pageSize = Math.min(50, Math.max(1, params.pageSize ?? 20));
 
@@ -77,6 +88,10 @@ export class ContentService {
   }
 
   async detail(type: ContentType, slug: string) {
+    return this.prisma.withRetry(() => this.detailInner(type, slug));
+  }
+
+  private async detailInner(type: ContentType, slug: string) {
     const entry = await this.prisma.contentEntry.findUnique({
       where: { type_slug: { type, slug } },
     });
@@ -107,6 +122,10 @@ export class ContentService {
    * 重复上传同一 slug 视为更新，URL 不变。
    */
   async upload(raw: string, fileName: string): Promise<UploadResult> {
+    return this.prisma.withRetry(() => this.uploadInner(raw, fileName));
+  }
+
+  private async uploadInner(raw: string, fileName: string): Promise<UploadResult> {
     const parsed = parseMarkdown(raw, fileName);
     const fm = parsed.frontmatter;
 

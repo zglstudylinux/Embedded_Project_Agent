@@ -15,7 +15,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import type { ContentType, PublishStatus } from '@prisma/client';
-import { Roles, type AuthedRequest } from '../auth/auth.guard';
+import { Public, Roles, type AuthedRequest } from '../auth/auth.guard';
 import { ContentService } from './content.service';
 import { extractMarkdownFiles, MAX_UPLOAD_BYTES } from './zip.service';
 
@@ -31,6 +31,8 @@ function assertType(value: string): asserts value is ContentType {
 export class ContentController {
   constructor(private readonly service: ContentService) {}
 
+  // 前台公开接口：内容中心对未登录用户可见
+  @Public()
   @Get(':type')
   list(
     @Param('type') type: string,
@@ -49,12 +51,14 @@ export class ContentController {
     });
   }
 
+  @Public()
   @Get(':type/categories')
   categories(@Param('type') type: string) {
     assertType(type);
     return this.service.categories(type);
   }
 
+  @Public()
   @Get(':type/:slug')
   detail(@Param('type') type: string, @Param('slug') slug: string) {
     assertType(type);

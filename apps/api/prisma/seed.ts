@@ -4,6 +4,17 @@
  */
 import { PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
+import { config } from 'dotenv';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+// Prisma CLI 会自动加载 .env，但 tsx 直接运行不会
+for (const candidate of ['.env.local', '.env', '../../.env.local', '../../.env']) {
+  const path = resolve(process.cwd(), candidate);
+  if (existsSync(path)) {
+    config({ path, override: false });
+  }
+}
 
 const prisma = new PrismaClient();
 

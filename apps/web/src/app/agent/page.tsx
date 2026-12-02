@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   Bot,
@@ -49,6 +50,26 @@ const SUGGESTIONS = [
 ];
 
 export default function AgentPage() {
+  return (
+    <Suspense fallback={<AgentLoading />}>
+      <AgentWorkspace />
+    </Suspense>
+  );
+}
+
+function AgentLoading() {
+  return (
+    <div className="flex h-[calc(100dvh-4rem)] items-center justify-center gap-2 text-sm text-muted-foreground">
+      <Loader2 className="size-4 animate-spin" />
+      加载工作台…
+    </div>
+  );
+}
+
+function AgentWorkspace() {
+  const searchParams = useSearchParams();
+  const projectSlug = searchParams.get('project');
+
   const [mode, setMode] = useState<AgentMode>('engineering');
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<Message[]>([]);
@@ -60,10 +81,31 @@ export default function AgentPage() {
   const [error, setError] = useState<string | null>(null);
   const [showPanel, setShowPanel] = useState(true);
   const [expandedTool, setExpandedTool] = useState<string | null>(null);
+  const [projectContext, setProjectContext] = useState<string | null>(null);
+  const [projectDatasetIds, setProjectDatasetIds] = useState<string[]>([]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const conversationIdRef = useRef<string>(crypto.randomUUID());
+
+  // 带项目上下文进入时，拉取注入信息
+  useEffect(() => {
+    if (!projectSlug) return;
+
+    void (async () => {
+      try {
+        const context = await api.post<{
+          systemContext: string;
+          kbTags: string[];
+        }>(`/showcase-projects/${projectSlug}/context`);
+
+        setProjectContext(context.systemContext);
+        setProjectDatasetIds(context.kbTags);
+      } catch {
+        // 上下文加载失败不阻塞使用
+      }
+    })();
+  }, [projectSlug]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({
@@ -184,6 +226,8 @@ export default function AgentPage() {
         mode,
         token,
         signal: controller.signal,
+        ...(projectContext ? { projectContext } : {}),
+        ...(projectDatasetIds.length > 0 ? { datasetIds: projectDatasetIds } : {}),
         onEvent: handleEvent,
       });
     } catch (err) {

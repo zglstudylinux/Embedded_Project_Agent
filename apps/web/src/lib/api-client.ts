@@ -79,17 +79,34 @@ export async function apiFetch<T>(
   }
 
   if (!response.ok) {
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      body = await response.text().catch(() => null);
+    // 先读 text 再尝试解析：response.json() 失败会消耗 body，
+    // 之后 response.text() 会抛 "Body is unusable" 导致错误详情丢失
+    const rawText = await response.text().catch(() => '');
+
+    let body: unknown = null;
+    if (rawText) {
+      try {
+        body = JSON.parse(rawText);
+      } catch {
+        body = rawText;
+      }
     }
 
-    const message =
-      typeof body === 'object' && body !== null && 'message' in body
-        ? String((body as { message: unknown }).message)
-        : `请求失败（${response.status}）`;
+    const message = (() => {
+      if (typeof body === 'object' && body !== null && 'message' in body) {
+        const value = (body as { message: unknown }).message;
+        return Array.isArray(value) ? value.join('；') : String(value);
+      }
+      // 纯文本错误体：直接展示（截断避免刷屏）
+      if (typeof body === 'string' && body.length > 0 && body.length < 200) {
+        return body;
+      }
+      // 后端未启动时 Next.js 代理返回 500 且 body 为空
+      if (response.status >= 500) {
+        return '后端服务不可用，请确认 API 服务已启动（端口 8000）';
+      }
+      return `请求失败（${response.status}）`;
+    })();
 
     throw new ApiError(message, response.status, body);
   }

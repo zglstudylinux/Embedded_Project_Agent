@@ -1,36 +1,38 @@
 import Link from 'next/link';
-import { ArrowRight, Cpu, Radio, Usb, Zap } from 'lucide-react';
+import { ArrowRight, Cpu } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 
-/** 首页项目精选（M0 用占位数据，M4 接 API） */
-const PROJECTS = [
-  {
-    slug: 'esp32-weather-station',
-    title: 'ESP32 桌面气象站',
-    summary: 'ST7789 彩屏 + SHT30 + 网络校时，完整 UI 与低功耗策略。',
-    board: 'ESP32-C3',
-    tags: ['SPI', 'I2C', 'LVGL'],
-    icon: Radio,
-  },
-  {
-    slug: 'esp32-motor-foc',
-    title: 'ESP32 无刷电机 FOC 驱动',
-    summary: '基于 LEDC + ADC 的简易 FOC，含电流环与霍尔换相。',
-    board: 'ESP32-S3',
-    tags: ['PWM', 'ADC', '控制'],
-    icon: Zap,
-  },
-  {
-    slug: 'esp32-usb-device',
-    title: 'ESP32-S3 USB 复合设备',
-    summary: 'TinyUSB 实现 HID + CDC + MSC 三合一，免驱即插即用。',
-    board: 'ESP32-S3',
-    tags: ['USB', 'TinyUSB'],
-    icon: Usb,
-  },
-] as const;
+interface Project {
+  slug: string;
+  title: string;
+  summary: string;
+  coverUrl: string | null;
+  boardModel: string;
+  mcu: string;
+  tags: string[];
+}
 
-export function ProjectPreview() {
+async function fetchFeatured(): Promise<Project[]> {
+  const apiOrigin = process.env.API_ORIGIN ?? 'http://127.0.0.1:8000';
+
+  try {
+    const response = await fetch(`${apiOrigin}/api/showcase-projects`, {
+      next: { revalidate: 120 },
+    });
+    if (!response.ok) return [];
+    const projects = (await response.json()) as Project[];
+    return projects.slice(0, 3);
+  } catch {
+    return [];
+  }
+}
+
+export async function ProjectPreview() {
+  const projects = await fetchFeatured();
+
+  // 无数据时不渲染整段，保持首页优雅降级
+  if (projects.length === 0) return null;
+
   return (
     <section className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8 lg:py-24">
       <div className="flex items-end justify-between gap-4">
@@ -45,7 +47,7 @@ export function ProjectPreview() {
         </div>
         <Link
           href="/projects"
-          className="hidden shrink-0 items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-primary sm:flex"
+          className="hidden shrink-0 items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-copper sm:flex"
         >
           全部项目
           <ArrowRight className="size-4" />
@@ -53,45 +55,54 @@ export function ProjectPreview() {
       </div>
 
       <div className="mt-10 grid gap-4 md:grid-cols-3">
-        {PROJECTS.map((project) => {
-          const Icon = project.icon;
-          return (
-            <Link
-              key={project.slug}
-              href={`/projects/${project.slug}`}
-              className="group overflow-hidden rounded-xl border border-border bg-card transition-all duration-300 hover:border-primary/40"
-            >
-              {/* 封面占位：真实封面由 CoverService 生成 */}
-              <div className="relative aspect-[16/10] overflow-hidden border-b border-border bg-gradient-to-br from-accent/40 via-card to-background">
-                <div className="absolute inset-0 grid-bg opacity-40" />
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <Icon className="size-12 text-primary/50 transition-transform duration-500 group-hover:scale-110" />
-                </div>
-                <span className="absolute left-3 top-3 rounded bg-background/80 px-2 py-1 font-mono text-[10px] text-muted-foreground backdrop-blur">
-                  {project.board}
-                </span>
+        {projects.map((project) => (
+          <Link
+            key={project.slug}
+            href={`/projects/${project.slug}`}
+            className="group overflow-hidden rounded-xl border border-border bg-card transition-all duration-300 hover:border-copper/40"
+          >
+            <div className="relative aspect-[16/10] overflow-hidden border-b border-border bg-gradient-to-br from-copper/20 via-card to-background">
+              {project.coverUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={project.coverUrl}
+                  alt={project.title}
+                  className="size-full object-cover transition-transform duration-500 group-hover:scale-105"
+                  loading="lazy"
+                />
+              ) : (
+                <>
+                  <div className="absolute inset-0 grid-bg opacity-40" />
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <Cpu className="size-12 text-copper/50 transition-transform duration-500 group-hover:scale-110" />
+                  </div>
+                </>
+              )}
+              <span className="absolute left-3 top-3 rounded bg-background/80 px-2 py-1 font-mono text-[10px] text-muted-foreground backdrop-blur">
+                {project.boardModel}
+              </span>
+            </div>
+
+            <div className="p-5">
+              <h3 className="font-semibold transition-colors group-hover:text-copper">
+                {project.title}
+              </h3>
+              <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
+                {project.summary}
+              </p>
+              <div className="mt-4 flex flex-wrap gap-1.5">
+                {project.tags.slice(0, 3).map((tag) => (
+                  <span
+                    key={tag}
+                    className="rounded border border-border/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                  >
+                    {tag}
+                  </span>
+                ))}
               </div>
-              <div className="p-5">
-                <h3 className="font-semibold transition-colors group-hover:text-primary">
-                  {project.title}
-                </h3>
-                <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
-                  {project.summary}
-                </p>
-                <div className="mt-4 flex flex-wrap gap-1.5">
-                  {project.tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="rounded border border-border/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
-                    >
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </Link>
-          );
-        })}
+            </div>
+          </Link>
+        ))}
       </div>
     </section>
   );

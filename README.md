@@ -114,18 +114,24 @@ pnpm dev:agent
 | Agent SSE 流式 | ✅ | `run.start → run.end`，错误准确透传 |
 | 管理后台 | ✅ | 内容/知识库/项目三板块 |
 
-## 本地环境说明
+## 本地开发（一键启动）
 
 本机使用 **WSL2 Ubuntu 24.04 + 原生 Docker Engine**（非 Docker Desktop）。
-由于 WSL2 的空闲回收机制，数据库会周期性短暂中断，已通过应用层重试解决。
 
 ```bash
-# 每次开发前
-node scripts/dev-health.mjs --watch
-
-# WSL IP 变化后
-node scripts/sync-wsl-ip.mjs
+# 基础设施一键启动（检查 WSL/Docker、同步 IP、起容器、等健康）
+node scripts/dev-up.mjs
 ```
+
+输出会提示后续三个服务的启动命令。若数据库周期性断开：
+
+```bash
+node scripts/dev-health.mjs --watch   # 每 30 秒自愈
+```
+
+**为什么需要这些脚本**：WSL2 在 Windows 空闲时会回收虚拟机，导致 Docker
+服务重启、容器短暂中断、虚拟网卡 IP 变化。应用层已用 `PrismaService.withRetry`
+自动重连，脚本负责环境层面的自愈。
 
 详见 [docs/wsl-docker-setup.md](docs/wsl-docker-setup.md) 与 [docs/deployment.md](docs/deployment.md)。
 

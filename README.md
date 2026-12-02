@@ -99,6 +99,36 @@ pnpm dev:agent
 4. **建知识库**（管理员）：后台 → 知识库 → 上传原理图 PDF / 芯片手册 / 源码 zip
 5. **用 Agent**：Agent 工作台 → 选模式 → 提需求
 
+## 已验证的完整链路
+
+| 功能 | 状态 | 验证方式 |
+|---|---|---|
+| 手机号注册 + 验证码 | ✅ | Mock 短信，验证码入库可查 |
+| 密码登录 + JWT | ✅ | 登录返回 237 字符 token，`/users/me` 手机号脱敏 |
+| 凭证信封加密 | ✅ | 数据库存密文，接口只返回 `sk-t****klmn` |
+| 内容上传 + 自动封面 | ✅ | 1200×630 PNG 实际生成（70KB） |
+| 内容列表/搜索/分类/详情 | ✅ | 种子数据渲染，Markdown + 目录高亮 |
+| 知识库入库 | ✅ | Markdown 切块 3 个，向量化成功 |
+| 混合检索 | ✅ | 「SPI2 时钟引脚」命中 GPIO6/FSPICLK |
+| Agent 检索工具 | ✅ | 端到端调用内部接口命中 |
+| Agent SSE 流式 | ✅ | `run.start → run.end`，错误准确透传 |
+| 管理后台 | ✅ | 内容/知识库/项目三板块 |
+
+## 本地环境说明
+
+本机使用 **WSL2 Ubuntu 24.04 + 原生 Docker Engine**（非 Docker Desktop）。
+由于 WSL2 的空闲回收机制，数据库会周期性短暂中断，已通过应用层重试解决。
+
+```bash
+# 每次开发前
+node scripts/dev-health.mjs --watch
+
+# WSL IP 变化后
+node scripts/sync-wsl-ip.mjs
+```
+
+详见 [docs/wsl-docker-setup.md](docs/wsl-docker-setup.md) 与 [docs/deployment.md](docs/deployment.md)。
+
 ## 项目结构
 
 ```

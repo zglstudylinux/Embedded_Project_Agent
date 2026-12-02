@@ -1,4 +1,4 @@
-import { Controller, Post, Req } from '@nestjs/common';
+import { Controller, Post, Req, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -16,13 +16,15 @@ export class AgentTokenController {
 
   @Post('token')
   async issue(@Req() req: AuthedRequest) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: req.user.sub },
-      select: { id: true, phone: true, role: true, disabled: true },
-    });
+    const user = await this.prisma.withRetry(() =>
+      this.prisma.user.findUnique({
+        where: { id: req.user.sub },
+        select: { id: true, phone: true, role: true, disabled: true },
+      }),
+    );
 
     if (!user || user.disabled) {
-      throw new Error('用户不可用');
+      throw new UnauthorizedException('用户不存在或已禁用');
     }
 
     const token = await this.jwt.signAsync(

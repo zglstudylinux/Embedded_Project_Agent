@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -61,36 +62,63 @@ class CredentialResolver:
 
     def __init__(self) -> None:
         self._settings = get_settings()
-        self._cache: dict[str, ResolvedCredential] = {}
+        self._cache: dict[str, tuple[ResolvedCredential, float]] = {}
+        # 缓存 5 分钟，避免每轮对话都解封，但用户改 key 后也能较快生效
+        self._ttl_seconds = 300.0
 
     async def resolve(self, user_id: str, credential_id: str | None = None) -> ResolvedCredential:
         cache_key = f"{user_id}:{credential_id or 'default'}"
-        if cache_key in self._cache:
-            return self._cache[cache_key]
+
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            credential, expires_at = cached
+            if time.time() < expires_at:
+                return credential
+            self._cache.pop(cache_key, None)
 
         url = f"{self._settings.api_base_url}/api/internal/credentials/resolve"
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.post(
-                url,
-                json={"userId": user_id, "credentialId": credential_id},
-                headers={"x-internal-key": self._settings.internal_api_key},
-            )
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.post(
+                    url,
+                    json={"userId": user_id, "credentialId": credential_id},
+                    headers={"x-internal-key": self._settings.internal_api_key},
+                )
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"无法连接主服务获取模型凭证：{exc.__class__.__name__}",
+            ) from exc
 
-        if response.status_code != 200:
+        # NestJS 的 POST 默认返回 201
+        if response.status_code not in (200, 201):
+            detail = "未找到可用的模型凭证，请先在设置页填写 API Key"
+            try:
+                body = response.json()
+                if isinstance(body, dict) and body.get("message"):
+                    detail = str(body["message"])
+            except Exception:  # noqa: BLE001
+                pass
+
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="未找到可用的模型凭证，请先在设置页填写 API Key",
+                detail=detail,
             )
 
         data = response.json()
+        if not data.get("apiKey"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="模型凭证数据不完整，请在设置页重新填写",
+            )
+
         credential = ResolvedCredential(
             provider=data["provider"],
             base_url=data["baseUrl"],
             api_key=data["apiKey"],
             capabilities=list(data.get("capabilities") or []),
         )
-        # 短生命周期缓存，避免每轮对话重复解封
-        self._cache[cache_key] = credential
+        self._cache[cache_key] = (credential, time.time() + self._ttl_seconds)
         return credential
 
     def invalidate(self, user_id: str) -> None:

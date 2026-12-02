@@ -1,0 +1,98 @@
+# ============================================================
+# RAGFlow 知识库引擎（独立 compose）
+# 用法：docker compose -f docker/ragflow/docker-compose.yml up -d
+#
+# 首次启动步骤：
+#   1. 等待容器健康（约 2-3 分钟）
+#   2. 浏览器打开 http://127.0.0.1:9380 注册管理员账号
+#   3. 在「模型提供商」中配置 embedding 与 rerank（推荐智谱 / SiliconFlow API）
+#   4. 在「API」页面生成 API Key，填入 .env 的 RAGFLOW_API_KEY
+#
+# 硬件建议：4 核 / 16GB 内存 / 50GB 磁盘
+# 使用 infinity 作为文档引擎，比 Elasticsearch 更省内存
+# ============================================================
+name: ragflow
+
+services:
+  ragflow:
+    image: infiniflow/ragflow:v0.17.2
+    container_name: ragflow-server
+    restart: unless-stopped
+    depends_on:
+      - ragflow-mysql
+      - ragflow-redis
+      - ragflow-minio
+    env_file:
+      - .env
+    ports:
+      - '9380:9380'   # HTTP / API
+      - '9381:9381'   # 管理
+    volumes:
+      - ragflow-data:/ragflow/ragflow
+    healthcheck:
+      test: ['CMD', 'curl', '-f', 'http://localhost:9380/v1/system/version']
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  ragflow-mysql:
+    image: mysql:8.0.39
+    container_name: ragflow-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: infini_rag_flow
+      MYSQL_DATABASE: rag_flow
+    command:
+      - --max_connections=1000
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-authentication-plugin=mysql_native_password
+    volumes:
+      - ragflow-mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ['CMD', 'mysqladmin', 'ping', '-h', 'localhost', '-uroot', '-pinfini_rag_flow']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  ragflow-redis:
+    image: redis:7-alpine
+    container_name: ragflow-redis
+    restart: unless-stopped
+    command: redis-server --requirepass infini_rag_flow --maxmemory 128mb --maxmemory-policy allkeys-lru
+    volumes:
+      - ragflow-redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', '-a', 'infini_rag_flow', 'ping']
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  ragflow-minio:
+    image: minio/minio:latest
+    container_name: ragflow-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: rag_flow
+      MINIO_ROOT_PASSWORD: infini_rag_flow
+    volumes:
+      - ragflow-minio-data:/data
+
+  # 文档引擎：infinity（比 ES 省内存）
+  ragflow-infinity:
+    image: infiniflow/infinity:v0.6.0
+    container_name: ragflow-infinity
+    restart: unless-stopped
+    environment:
+      - INFINITY_THREAD_POOL_SIZE=4
+    volumes:
+      - ragflow-infinity-data:/var/infinity
+
+volumes:
+  ragflow-data:
+  ragflow-mysql-data:
+  ragflow-redis-data:
+  ragflow-minio-data:
+  ragflow-infinity-data:

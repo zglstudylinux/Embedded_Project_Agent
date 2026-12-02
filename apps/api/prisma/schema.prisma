@@ -1,0 +1,410 @@
+// ============================================================
+// 嵌入式平台数据模型
+// 模块边界：用户 / 凭证 / 内容 / 项目 / 会话 / 知识库 / 用量 / 审计
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------- 用户与鉴权 ----------------
+
+enum UserRole {
+  user
+  admin
+}
+
+enum UserPlan {
+  free
+  pro
+}
+
+model User {
+  id           String   @id @default(uuid())
+  phone        String   @unique
+  passwordHash String   @map("password_hash")
+  nickname     String?
+  email        String?  @unique
+  avatarUrl    String?  @map("avatar_url")
+  role         UserRole @default(user)
+  plan         UserPlan @default(free)
+  disabled     Boolean  @default(false)
+  lastLoginAt  DateTime? @map("last_login_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  sessions     UserSession[]
+  credentials  LlmCredential[]
+  conversations Conversation[]
+  usage        UsageLedger[]
+  auditLogs    AuditLog[]
+
+  @@map("users")
+}
+
+model UserSession {
+  id               String   @id @default(uuid())
+  userId           String   @map("user_id")
+  refreshTokenHash String   @unique @map("refresh_token_hash")
+  userAgent        String?  @map("user_agent")
+  ip               String?
+  expiresAt        DateTime @map("expires_at")
+  revokedAt        DateTime? @map("revoked_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("user_sessions")
+}
+
+model SmsCode {
+  id        String   @id @default(uuid())
+  phone     String
+  code      String
+  purpose   String   @default("register") // register | reset | login
+  attempts  Int      @default(0)
+  usedAt    DateTime? @map("used_at")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([phone, purpose])
+  @@index([expiresAt])
+  @@map("sms_codes")
+}
+
+// ---------------- 大模型凭证（信封加密） ----------------
+
+model LlmCredential {
+  id           String   @id @default(uuid())
+  userId       String   @map("user_id")
+  /// 厂商标识：deepseek | zhipu | moonshot | qwen | openai | custom
+  provider     String
+  label        String?
+  /// AES-256-GCM 密文（base64）
+  ciphertext   String
+  /// 初始化向量（base64）
+  iv           String
+  /// 认证标签（base64）
+  authTag      String   @map("auth_tag")
+  /// 每行独立 DEK，由主密钥包裹后的密文
+  wrappedDek   String   @map("wrapped_dek")
+  keyVersion   Int      @default(1) @map("key_version")
+  /// 只存尾号用于展示：sk-****1234
+  keyHint      String   @map("key_hint")
+  baseUrl      String?  @map("base_url")
+  /// 能力：tools / vision / reasoning
+  capabilities Json     @default("[]")
+  isDefault    Boolean  @default(false) @map("is_default")
+  lastUsedAt   DateTime? @map("last_used_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, provider, label])
+  @@index([userId])
+  @@map("llm_credentials")
+}
+
+// ---------------- 内容中心（MD 驱动） ----------------
+
+enum ContentType {
+  roadmap
+  article
+  interview
+}
+
+enum PublishStatus {
+  draft
+  published
+  archived
+}
+
+model ContentEntry {
+  id         String        @id @default(uuid())
+  slug       String
+  type       ContentType
+  title      String
+  summary    String?
+  category   String?
+  tags       String[]      @default([])
+  /// Markdown 正文（已剥离 frontmatter）
+  body       String
+  /// 从正文提取的目录 JSON
+  headings   Json          @default("[]")
+  coverUrl   String?       @map("cover_url")
+  sourceUrl  String?       @map("source_url")
+  sortOrder  Int           @default(0) @map("sort_order")
+  status     PublishStatus @default(published)
+  viewCount  Int           @default(0) @map("view_count")
+  publishedAt DateTime?    @map("published_at")
+  createdAt  DateTime      @default(now()) @map("created_at")
+  updatedAt  DateTime      @updatedAt @map("updated_at")
+
+  @@unique([type, slug])
+  @@index([type, status, sortOrder])
+  @@map("content_entries")
+}
+
+// ---------------- 项目展示（自有开发板） ----------------
+
+model ShowcaseProject {
+  id           String        @id @default(uuid())
+  slug         String        @unique
+  title        String
+  summary      String
+  body         String?       // 项目文档 Markdown
+  coverUrl     String?       @map("cover_url")
+  boardModel   String        @map("board_model")
+  mcu          String
+  tags         String[]      @default([])
+  /// 参数表：外设/接口/供电 等
+  specs        Json          @default("{}")
+  gallery      Json          @default("[]")
+  externalUrl  String?       @map("external_url")
+  sourceZipUrl String?       @map("source_zip_url")
+  /// 关联知识库标签，用于 Agent 检索时限定范围
+  kbTags       String[]      @default([]) @map("kb_tags")
+  featured     Boolean       @default(false)
+  sortOrder    Int           @default(0) @map("sort_order")
+  status       PublishStatus @default(published)
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+
+  @@index([status, sortOrder])
+  @@index([mcu])
+  @@map("showcase_projects")
+}
+
+// ---------------- Agent 会话 ----------------
+
+enum AgentMode {
+  engineering
+  teaching
+}
+
+enum RunStatus {
+  running
+  completed
+  aborted
+  error
+}
+
+model Conversation {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  title     String    @default("新会话")
+  mode      AgentMode @default(engineering)
+  /// 关联的项目上下文（可选）
+  projectId String?   @map("project_id")
+  modelProvider String? @map("model_provider")
+  modelName     String? @map("model_name")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages Message[]
+  runs    Run[]
+
+  @@index([userId, updatedAt])
+  @@map("conversations")
+}
+
+enum MessageRole {
+  user
+  assistant
+  system
+  tool
+}
+
+model Message {
+  id             String      @id @default(uuid())
+  conversationId String      @map("conversation_id")
+  role           MessageRole
+  content        String
+  /// 推理过程（支持 reasoning 的模型才有）
+  reasoning      String?
+  /// 引用列表 JSON
+  citations      Json        @default("[]")
+  /// token 用量
+  inputTokens    Int?        @map("input_tokens")
+  outputTokens   Int?        @map("output_tokens")
+  createdAt      DateTime    @default(now()) @map("created_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+model Run {
+  id             String    @id @default(uuid())
+  conversationId String    @map("conversation_id")
+  status         RunStatus @default(running)
+  error          String?
+  inputTokens    Int       @default(0) @map("input_tokens")
+  outputTokens   Int       @default(0) @map("output_tokens")
+  startedAt      DateTime  @default(now()) @map("started_at")
+  finishedAt     DateTime? @map("finished_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  tools        ToolInvocation[]
+
+  @@index([conversationId])
+  @@map("runs")
+}
+
+model ToolInvocation {
+  id        String   @id @default(uuid())
+  runId     String   @map("run_id")
+  name      String
+  input     Json     @default("{}")
+  output    Json?
+  error     String?
+  durationMs Int?    @map("duration_ms")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  run Run @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId])
+  @@map("tool_invocations")
+}
+
+// ---------------- 工作区产物 ----------------
+
+model Workspace {
+  id             String   @id @default(uuid())
+  conversationId String   @unique @map("conversation_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  files WorkspaceFile[]
+
+  @@map("workspaces")
+}
+
+model WorkspaceFile {
+  id          String   @id @default(uuid())
+  workspaceId String   @map("workspace_id")
+  path        String
+  content     String
+  /// 对象存储 key（大文件走 MinIO）
+  storageKey  String?  @map("storage_key")
+  size        Int      @default(0)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, path])
+  @@map("workspace_files")
+}
+
+// ---------------- 知识库（RAGFlow 映射） ----------------
+
+model KnowledgeBase {
+  id          String   @id @default(uuid())
+  slug        String   @unique
+  name        String
+  description String?
+  /// RAGFlow dataset id
+  ragflowDatasetId String @unique @map("ragflow_dataset_id")
+  /// 是否为官方只读库
+  official    Boolean  @default(false)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  documents Document[]
+
+  @@map("knowledge_bases")
+}
+
+enum DocumentKind {
+  datasheet
+  schematic
+  manual
+  source_code
+  project_doc
+  other
+}
+
+enum DocumentStatus {
+  pending
+  uploading
+  parsing
+  ready
+  failed
+}
+
+model Document {
+  id             String         @id @default(uuid())
+  knowledgeBaseId String        @map("knowledge_base_id")
+  title          String
+  kind           DocumentKind   @default(other)
+  status         DocumentStatus @default(pending)
+  /// 原始文件名
+  fileName       String         @map("file_name")
+  mimeType       String         @map("mime_type")
+  sizeBytes      Int            @map("size_bytes")
+  /// MinIO key
+  storageKey     String         @map("storage_key")
+  /// RAGFlow document id
+  ragflowDocId   String?        @unique @map("ragflow_doc_id")
+  /// 解析失败原因
+  errorMessage   String?        @map("error_message")
+  /// 解析后的块数
+  chunkCount     Int?           @map("chunk_count")
+  /// 用于 Agent 检索过滤的标签
+  tags           String[]       @default([])
+  uploadedById   String?        @map("uploaded_by_id")
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+
+  knowledgeBase KnowledgeBase @relation(fields: [knowledgeBaseId], references: [id], onDelete: Cascade)
+
+  @@index([knowledgeBaseId, status])
+  @@map("documents")
+}
+
+// ---------------- 用量与审计 ----------------
+
+model UsageLedger {
+  id           String   @id @default(uuid())
+  userId       String   @map("user_id")
+  provider     String
+  model        String
+  inputTokens  Int      @map("input_tokens")
+  outputTokens Int      @map("output_tokens")
+  /// 估算成本（人民币分）
+  costFen      Int      @default(0) @map("cost_fen")
+  runId        String?  @map("run_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("usage_ledger")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String?  @map("user_id")
+  action    String
+  target    String?
+  metadata  Json     @default("{}")
+  ip        String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
+  @@map("audit_logs")
+}

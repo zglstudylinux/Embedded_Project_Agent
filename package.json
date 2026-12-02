@@ -1,0 +1,41 @@
+{
+  "name": "embedded-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "嵌入式开发者平台 —— 学习路线 / 项目展示 / 八股文 / 面试题 / 嵌入式项目 Agent",
+  "license": "MIT",
+  "packageManager": "pnpm@11.7.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "dev:web": "pnpm --filter @ep/web dev",
+    "dev:api": "pnpm --filter @ep/api dev",
+    "dev:agent": "cd apps/agent && uvicorn app.main:app --reload --port 8001",
+    "build": "turbo run build",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "format": "biome format --write .",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "db:generate": "pnpm --filter @ep/api prisma:generate",
+    "db:migrate": "pnpm --filter @ep/api prisma:migrate",
+    "db:seed": "pnpm --filter @ep/api prisma:seed",
+    "db:studio": "pnpm --filter @ep/api prisma:studio",
+    "docker:up": "docker compose -f docker/docker-compose.yml up -d",
+    "docker:down": "docker compose -f docker/docker-compose.yml down",
+    "ragflow:up": "docker compose -f docker/ragflow/docker-compose.yml up -d",
+    "ragflow:down": "docker compose -f docker/ragflow/docker-compose.yml down"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.9.4",
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.2"
+  },
+  "pnpm": {
+    "peerDependencyRules": {
+      "ignoreMissing": ["@types/react", "@types/react-dom"]
+    }
+  }
+}

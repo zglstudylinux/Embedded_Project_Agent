@@ -1,7 +1,6 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { RagflowClient } from './ragflow.client';
-import { chunksToMarkdown, extractSourceChunks } from './code-chunker';
+import { EmbeddingService } from './embedding.service';
 
 const KB_SEEDS = [
   {
@@ -21,28 +20,42 @@ const KB_SEEDS = [
   },
 ] as const;
 
-const KIND_TO_KB: Record<string, string> = {
-  datasheet: 'kb-official-hardware',
-  schematic: 'kb-official-hardware',
-  manual: 'kb-official-hardware',
-  source_code: 'kb-official-projects',
-  project_doc: 'kb-official-projects',
-};
-
 @Injectable()
 export class KnowledgeService {
   private readonly logger = new Logger(KnowledgeService.name);
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly ragflow: RagflowClient,
+    private readonly embedding: EmbeddingService,
   ) {}
 
   async listBases() {
-    return this.prisma.knowledgeBase.findMany({ orderBy: { slug: 'asc' } });
+    const bases = await this.prisma.withRetry(() =>
+      this.prisma.knowledgeBase.findMany({ orderBy: { slug: 'asc' } }),
+    );
+
+    // 附带每个库的文档数与块数
+    const stats = await this.prisma.withRetry(() =>
+      this.prisma.document.groupBy({
+        by: ['knowledgeBaseId', 'status'],
+        _count: { _all: true },
+        _sum: { chunkCount: true },
+      }),
+    );
+
+    return bases.map((base) => {
+      const own = stats.filter((s) => s.knowledgeBaseId === base.id);
+      return {
+        ...base,
+        documentCount: own.reduce((sum, s) => sum + s._count._all, 0),
+        chunkCount: own.reduce((sum, s) => sum + (s._sum.chunkCount ?? 0), 0),
+        readyCount: own.find((s) => s.status === 'ready')?._count._all ?? 0,
+        failedCount: own.find((s) => s.status === 'failed')?._count._all ?? 0,
+      };
+    });
   }
 
-  /** 首次启动时把分区写入数据库（幂等） */
+  /** 首次启动时写入分区（幂等） */
   async ensureSeeded(): Promise<void> {
     for (const seed of KB_SEEDS) {
       await this.prisma.knowledgeBase.upsert({
@@ -60,224 +73,53 @@ export class KnowledgeService {
   }
 
   async listDocuments(params: { kbSlug?: string; status?: string }) {
-    return this.prisma.document.findMany({
-      where: {
-        ...(params.kbSlug ? { knowledgeBase: { slug: params.kbSlug } } : {}),
-        ...(params.status ? { status: params.status as never } : {}),
-      },
-      include: { knowledgeBase: { select: { slug: true, name: true } } },
-      orderBy: { createdAt: 'desc' },
-      take: 200,
-    });
-  }
-
-  async upload(params: {
-    file?: Express.Multer.File;
-    kbSlug?: string;
-    kind?: string;
-    tags?: string[];
-    uploadedById: string;
-  }) {
-    if (!params.file) throw new BadRequestException('未收到文件');
-
-    const kbSlug = params.kbSlug ?? KIND_TO_KB[params.kind ?? 'other'] ?? 'kb-official-projects';
-    const base = await this.prisma.knowledgeBase.findUnique({ where: { slug: kbSlug } });
-    if (!base) throw new NotFoundException(`知识库 ${kbSlug} 不存在`);
-
-    // 源码 zip 走专用切块流水线
-    if (params.file.originalname.toLowerCase().endsWith('.zip')) {
-      return this.uploadSourceZip({
-        file: params.file,
-        base,
-        kbSlug,
-        kind: params.kind ?? 'source_code',
-        tags: params.tags ?? [],
-        uploadedById: params.uploadedById,
-      });
-    }
-
-    const doc = await this.prisma.document.create({
-      data: {
-        knowledgeBaseId: base.id,
-        title: params.file.originalname,
-        kind: (params.kind as never) ?? 'other',
-        status: 'uploading',
-        fileName: params.file.originalname,
-        mimeType: params.file.mimetype,
-        sizeBytes: params.file.size,
-        storageKey: `${kbSlug}/${Date.now()}-${params.file.originalname}`,
-        tags: params.tags ?? [],
-        uploadedById: params.uploadedById,
-      },
-    });
-
-    try {
-      const uploaded = await this.ragflow.uploadDocument({
-        datasetId: base.ragflowDatasetId,
-        fileName: params.file.originalname,
-        buffer: params.file.buffer,
-        mimeType: params.file.mimetype,
-      });
-
-      await this.ragflow.startParsing(base.ragflowDatasetId, [uploaded.id]);
-
-      await this.prisma.document.update({
-        where: { id: doc.id },
-        data: { ragflowDocId: uploaded.id, status: 'parsing' },
-      });
-
-      return { id: doc.id, status: 'parsing' };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(`文档入库失败：${message}`);
-      await this.prisma.document.update({
-        where: { id: doc.id },
-        data: { status: 'failed', errorMessage: message.slice(0, 500) },
-      });
-      throw new BadRequestException(message);
-    }
-  }
-
-  /**
-   * 源码包入库：切块 → 合并为 Markdown → 上传 RAGFlow。
-   *
-   * 源码不能直接丢给 RAGFlow 的通用切块器，否则会切出语义碎片。
-   * 这里先按文件与函数边界切好，块头注入路径与行号。
-   */
-  private async uploadSourceZip(params: {
-    file: Express.Multer.File;
-    base: { id: string; ragflowDatasetId: string };
-    kbSlug: string;
-    kind: string;
-    tags: string[];
-    uploadedById: string;
-  }) {
-    const projectName = params.file.originalname.replace(/\.zip$/i, '');
-
-    const { chunks, files, skipped } = await extractSourceChunks(params.file.buffer);
-
-    this.logger.log(
-      `源码切块完成：${files.length} 个文件 → ${chunks.length} 个代码块` +
-        (skipped.length > 0 ? `（跳过 ${skipped.length} 项）` : ''),
+    return this.prisma.withRetry(() =>
+      this.prisma.document.findMany({
+        where: {
+          ...(params.kbSlug ? { knowledgeBase: { slug: params.kbSlug } } : {}),
+          ...(params.status ? { status: params.status as never } : {}),
+        },
+        include: { knowledgeBase: { select: { slug: true, name: true } } },
+        orderBy: { createdAt: 'desc' },
+        take: 200,
+      }),
     );
+  }
 
-    const markdown = chunksToMarkdown(chunks, projectName);
-    const documentName = `${projectName}.md`;
-
-    const doc = await this.prisma.document.create({
-      data: {
-        knowledgeBaseId: params.base.id,
-        title: `${projectName}（源码索引）`,
-        kind: params.kind as never,
-        status: 'uploading',
-        fileName: documentName,
-        mimeType: 'text/markdown',
-        sizeBytes: Buffer.byteLength(markdown, 'utf8'),
-        storageKey: `${params.kbSlug}/${Date.now()}-${documentName}`,
-        tags: params.tags,
-        uploadedById: params.uploadedById,
-      },
-    });
+  /** 健康检查：数据库 + embedding 提供方 */
+  async health() {
+    const checks: Record<string, { ok: boolean; detail: string }> = {};
 
     try {
-      const uploaded = await this.ragflow.uploadDocument({
-        datasetId: params.base.ragflowDatasetId,
-        fileName: documentName,
-        buffer: Buffer.from(markdown, 'utf8'),
-        mimeType: 'text/markdown',
-      });
-
-      await this.ragflow.startParsing(params.base.ragflowDatasetId, [uploaded.id]);
-
-      await this.prisma.document.update({
-        where: { id: doc.id },
-        data: {
-          ragflowDocId: uploaded.id,
-          status: 'parsing',
-          chunkCount: chunks.length,
-        },
-      });
-
-      return {
-        id: doc.id,
-        status: 'parsing',
-        indexed: {
-          files: files.length,
-          chunks: chunks.length,
-          skipped: skipped.length,
-        },
+      const chunkCount = await this.prisma.documentChunk.count();
+      const docCount = await this.prisma.document.count();
+      checks.database = {
+        ok: true,
+        detail: `${docCount} 个文档 / ${chunkCount} 个切块`,
       };
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(`源码包入库失败：${message}`);
-      await this.prisma.document.update({
-        where: { id: doc.id },
-        data: { status: 'failed', errorMessage: message.slice(0, 500) },
-      });
-      throw new BadRequestException(message);
-    }
-  }
-
-  /** 轮询解析状态，供前端展示进度 */
-  async syncStatus(documentId: string) {
-    const doc = await this.prisma.document.findUnique({
-      where: { id: documentId },
-      include: { knowledgeBase: true },
-    });
-    if (!doc) throw new NotFoundException('文档不存在');
-    if (!doc.ragflowDocId) return doc;
-
-    const remote = await this.ragflow.getDocumentStatus(
-      doc.knowledgeBase.ragflowDatasetId,
-      doc.ragflowDocId,
-    );
-
-    const status =
-      remote.status === 'DONE' ? 'ready' : remote.status === 'FAIL' ? 'failed' : 'parsing';
-
-    return this.prisma.document.update({
-      where: { id: doc.id },
-      data: {
-        status,
-        chunkCount: remote.chunkCount,
-        errorMessage: status === 'failed' ? remote.error?.slice(0, 500) : null,
-      },
-    });
-  }
-
-  async reindex(documentId: string) {
-    const doc = await this.prisma.document.findUnique({
-      where: { id: documentId },
-      include: { knowledgeBase: true },
-    });
-    if (!doc?.ragflowDocId) throw new NotFoundException('文档不存在或未入库');
-
-    await this.ragflow.startParsing(doc.knowledgeBase.ragflowDatasetId, [doc.ragflowDocId]);
-    await this.prisma.document.update({
-      where: { id: doc.id },
-      data: { status: 'parsing', errorMessage: null },
-    });
-    return { ok: true };
-  }
-
-  async remove(documentId: string) {
-    const doc = await this.prisma.document.findUnique({
-      where: { id: documentId },
-      include: { knowledgeBase: true },
-    });
-    if (!doc) throw new NotFoundException('文档不存在');
-
-    if (doc.ragflowDocId) {
-      await this.ragflow
-        .deleteDocument(doc.knowledgeBase.ragflowDatasetId, [doc.ragflowDocId])
-        .catch((error) => this.logger.warn(`RAGFlow 删除失败：${error}`));
+      checks.database = {
+        ok: false,
+        detail: error instanceof Error ? error.message : 'unknown',
+      };
     }
 
-    await this.prisma.document.delete({ where: { id: documentId } });
-    return { ok: true };
-  }
+    const provider = this.embedding.providerName;
+    checks.embedding = {
+      ok: true,
+      detail: provider.startsWith('api:')
+        ? `${provider}（外部 API）`
+        : `${provider}（本地，关键词级效果）`,
+    };
 
-  async health() {
-    return this.ragflow.health();
+    const allOk = Object.values(checks).every((c) => c.ok);
+
+    return {
+      ok: allOk,
+      message: allOk
+        ? `本地检索就绪 · ${checks.database?.detail}`
+        : '部分组件异常',
+      checks,
+    };
   }
 }

@@ -58,3 +58,4 @@ scripts/start-infra.sh
 scripts/ensure-infra.sh
 scripts/wsl-keepalive.ps1
 scripts/sync-wsl-ip.ps1
+.tmp/

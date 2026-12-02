@@ -353,9 +353,9 @@ model Document {
   fileName       String         @map("file_name")
   mimeType       String         @map("mime_type")
   sizeBytes      Int            @map("size_bytes")
-  /// MinIO key
+  /// MinIO key 或本地相对路径
   storageKey     String         @map("storage_key")
-  /// RAGFlow document id
+  /// RAGFlow document id（选用 RAGFlow 时使用）
   ragflowDocId   String?        @unique @map("ragflow_doc_id")
   /// 解析失败原因
   errorMessage   String?        @map("error_message")
@@ -368,9 +368,36 @@ model Document {
   updatedAt      DateTime       @updatedAt @map("updated_at")
 
   knowledgeBase KnowledgeBase @relation(fields: [knowledgeBaseId], references: [id], onDelete: Cascade)
+  chunks        DocumentChunk[]
 
   @@index([knowledgeBaseId, status])
   @@map("documents")
+}
+
+/// 文档切块：自建检索的存储单元
+model DocumentChunk {
+  id         String   @id @default(uuid())
+  documentId String   @map("document_id")
+  /// 块序号（文档内从 0 开始）
+  chunkIndex Int      @map("chunk_index")
+  /// 块内容
+  content    String
+  /// 来源页码（PDF）或文件路径（源码）
+  page       Int?
+  filePath   String?  @map("file_path")
+  startLine  Int?     @map("start_line")
+  endLine    Int?     @map("end_line")
+  /// 向量（pgvector，1024 维）
+  embedding  Unsupported("vector(1024)")?
+  /// 关键词检索用（pg_trgm）
+  tsv        Unsupported("tsvector")?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, chunkIndex])
+  @@index([documentId])
+  @@map("document_chunks")
 }
 
 // ---------------- 用量与审计 ----------------

@@ -30,7 +30,7 @@ from app.protocol import (
     AgentEvent,
 )
 from app.providers.registry import build_client, resolve_model, supports
-from app.rag.retriever import ragflow_retriever
+from app.rag.retriever import knowledge_retriever
 from app.security import ResolvedCredential
 from app.tools.registry import ToolRegistry
 from app.workspace import Workspace
@@ -205,5 +205,5 @@ def _safe_json(raw: str) -> Any:
 
 async def quick_retrieve(question: str, dataset_ids: list[str]) -> list[dict]:
     """供路由阶段预取知识库上下文。"""
-    chunks = await ragflow_retriever.retrieve(question, dataset_ids, top_k=4)
-    return [ragflow_retriever.to_citation(chunk) for chunk in chunks]
+    chunks = await knowledge_retriever.retrieve(question, dataset_ids, top_k=4)
+    return [knowledge_retriever.to_citation(chunk) for chunk in chunks]

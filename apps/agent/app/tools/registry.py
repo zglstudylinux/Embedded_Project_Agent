@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from app.rag.retriever import ragflow_retriever
+from app.rag.retriever import knowledge_retriever
 from app.workspace import Workspace
 
 ToolHandler = Callable[..., Awaitable[Any]]
@@ -154,10 +154,10 @@ class ToolRegistry:
     # ---------------- 工具实现 ----------------
 
     async def _search_knowledge(self, query: str, top_k: int = 6) -> dict[str, Any]:
-        chunks = await ragflow_retriever.retrieve(query, self._dataset_ids, top_k)
+        hits = await knowledge_retriever.retrieve(query, self._dataset_ids, top_k)
         return {
-            "count": len(chunks),
-            "results": [ragflow_retriever.to_citation(chunk) for chunk in chunks],
+            "count": len(hits),
+            "results": [hit.to_citation() for hit in hits],
         }
 
     async def _write_file(self, path: str, content: str) -> dict[str, Any]:

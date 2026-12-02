@@ -6,6 +6,7 @@ import {
   Post,
 } from '@nestjs/common';
 import { CredentialsService } from '../credentials/credentials.service';
+import { RetrievalService } from '../knowledge/retrieval.service';
 import { Public } from '../auth/auth.guard';
 
 /**
@@ -15,7 +16,10 @@ import { Public } from '../auth/auth.guard';
  */
 @Controller('internal')
 export class InternalController {
-  constructor(private readonly credentials: CredentialsService) {}
+  constructor(
+    private readonly credentials: CredentialsService,
+    private readonly retrieval: RetrievalService,
+  ) {}
 
   @Public()
   @Post('credentials/resolve')
@@ -27,6 +31,28 @@ export class InternalController {
     if (!body?.userId) throw new BadRequestException('缺少 userId');
 
     return this.credentials.resolve(body.userId, body.credentialId);
+  }
+
+  /** Agent 检索知识库 */
+  @Public()
+  @Post('knowledge/search')
+  async search(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body()
+    body: {
+      query: string;
+      knowledgeBaseIds?: string[];
+      topK?: number;
+    },
+  ) {
+    this.assertInternal(internalKey);
+    if (!body?.query) throw new BadRequestException('缺少 query');
+
+    return this.retrieval.search({
+      query: body.query,
+      knowledgeBaseIds: body.knowledgeBaseIds,
+      topK: body.topK,
+    });
   }
 
   private assertInternal(key: string | undefined): void {

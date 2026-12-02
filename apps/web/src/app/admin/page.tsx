@@ -1,8 +1,10 @@
 import type { Metadata } from 'next';
-import { Database, FileUp, Shield } from 'lucide-react';
+import { Database, FileUp, Shield, Wrench } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { ContentUploader } from '@/components/admin/content-uploader';
 import { KnowledgeManager } from '@/components/admin/knowledge-manager';
+import { ProjectManager } from '@/components/admin/project-manager';
+import { AdminGuard } from '@/components/admin/admin-guard';
 
 export const metadata: Metadata = {
   title: '管理后台',
@@ -10,6 +12,14 @@ export const metadata: Metadata = {
 };
 
 export default function AdminPage() {
+  return (
+    <AdminGuard>
+      <AdminContent />
+    </AdminGuard>
+  );
+}
+
+function AdminContent() {
   return (
     <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6">
       <Badge variant="outline" className="mb-4 gap-1.5">
@@ -19,14 +29,11 @@ export default function AdminPage() {
 
       <h1 className="text-2xl font-semibold tracking-tight">管理后台</h1>
       <p className="mt-2 text-sm text-muted-foreground">
-        维护内容库与知识库。内容用于前台展示，知识库供 Agent 检索。
+        维护内容库、知识库与项目展示。内容用于前台浏览，知识库供 Agent 检索。
       </p>
 
       <section className="mt-10">
-        <div className="mb-4 flex items-center gap-2">
-          <FileUp className="size-4 text-primary" />
-          <h2 className="font-medium">内容上传</h2>
-        </div>
+        <SectionHeader icon={FileUp} title="内容上传" />
         <p className="mb-4 text-sm text-muted-foreground">
           上传 Markdown 内容，系统会自动解析 frontmatter、生成封面并发布。
           重传同一 slug 会覆盖更新。
@@ -35,15 +42,17 @@ export default function AdminPage() {
       </section>
 
       <section className="mt-14">
-        <div className="mb-4 flex items-center gap-2">
-          <Database className="size-4 text-primary" />
-          <h2 className="font-medium">知识库</h2>
-        </div>
+        <SectionHeader icon={Database} title="知识库" />
         <p className="mb-4 text-sm text-muted-foreground">
-          上传原理图、芯片手册（PDF）或项目源码（zip）。源码会按函数边界切块并注入
-          文件路径与行号，让 Agent 的回答可以定位到具体代码。
+          上传 Markdown 资料或项目源码（zip）。源码会按函数边界切块并注入
+          文件路径与行号，向量化后供 Agent 混合检索（pgvector + 全文）。
         </p>
         <KnowledgeManager />
+      </section>
+
+      <section className="mt-14">
+        <SectionHeader icon={Wrench} title="项目管理" />
+        <ProjectManager />
       </section>
 
       <section className="mt-14 rounded-xl border border-border bg-card/40 p-6">
@@ -66,6 +75,21 @@ status: published    # draft | published
           完整说明见仓库 <code className="font-mono text-primary">docs/content-template.md</code>
         </p>
       </section>
+    </div>
+  );
+}
+
+function SectionHeader({
+  icon: Icon,
+  title,
+}: {
+  icon: typeof FileUp;
+  title: string;
+}) {
+  return (
+    <div className="mb-4 flex items-center gap-2">
+      <Icon className="size-4 text-primary" />
+      <h2 className="font-medium">{title}</h2>
     </div>
   );
 }

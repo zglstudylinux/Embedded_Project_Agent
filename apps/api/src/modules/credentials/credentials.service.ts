@@ -143,12 +143,14 @@ export class CredentialsService {
    * 仅由 Agent 服务经共享密钥调用，结果不落库、不写日志。
    */
   async resolve(userId: string, credentialId?: string) {
-    const row = credentialId
-      ? await this.prisma.llmCredential.findFirst({ where: { id: credentialId, userId } })
-      : await this.prisma.llmCredential.findFirst({
-          where: { userId },
-          orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
-        });
+    const row = await this.prisma.withRetry(() =>
+      credentialId
+        ? this.prisma.llmCredential.findFirst({ where: { id: credentialId, userId } })
+        : this.prisma.llmCredential.findFirst({
+            where: { userId },
+            orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+          }),
+    );
 
     if (!row) throw new NotFoundException('用户未配置模型凭证');
 

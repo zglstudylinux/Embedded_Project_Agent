@@ -50,8 +50,8 @@ const KIND_OPTIONS = [
 const STATUS_META = {
   pending: { label: '待处理', className: 'text-muted-foreground', icon: Clock },
   uploading: { label: '上传中', className: 'text-copper', icon: Loader2 },
-  parsing: { label: '解析中', className: 'text-copper', icon: Loader2 },
-  ready: { label: '已就绪', className: 'text-primary', icon: CheckCircle2 },
+  parsing: { label: '处理中', className: 'text-copper', icon: Loader2 },
+  ready: { label: '已索引', className: 'text-primary', icon: CheckCircle2 },
   failed: { label: '失败', className: 'text-destructive', icon: AlertCircle },
 } as const;
 
@@ -121,13 +121,14 @@ export function KnowledgeManager() {
 
       const result = await api.upload<{
         status: string;
-        indexed?: { files: number; chunks: number; skipped: number };
+        chunks?: number;
+        embedding?: string;
       }>('/admin/knowledge/documents', form);
 
       setUploadResult(
-        result.indexed
-          ? `已切块入库：${result.indexed.files} 个文件 → ${result.indexed.chunks} 个代码块，正在解析`
-          : '已上传，正在解析',
+        result.chunks
+          ? `已入库：${result.chunks} 个切块（${result.embedding}）`
+          : '已上传',
       );
       await load();
     } catch (err) {
@@ -137,13 +138,8 @@ export function KnowledgeManager() {
     }
   }
 
-  async function refreshStatus(id: string) {
-    try {
-      await api.post(`/admin/knowledge/documents/${id}/reindex`);
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : '操作失败');
-    }
+  async function refreshStatus() {
+    await load();
   }
 
   async function remove(id: string) {
@@ -233,7 +229,7 @@ export function KnowledgeManager() {
         <label className="mt-4 flex cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-dashed border-border p-6 text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:bg-card">
           <input
             type="file"
-            accept=".pdf,.zip,.md,.txt,.docx,.doc"
+            accept=".md,.txt,.zip"
             className="hidden"
             onChange={(e) => void upload(e.target.files)}
             disabled={uploading}
@@ -246,7 +242,7 @@ export function KnowledgeManager() {
           ) : (
             <>
               <Upload className="size-4" />
-              选择文件：PDF / zip 源码包 / Markdown
+              选择文件：Markdown / 纯文本 / zip 源码包
             </>
           )}
         </label>
@@ -333,8 +329,8 @@ export function KnowledgeManager() {
                     <Button
                       variant="ghost"
                       size="icon"
-                      onClick={() => void refreshStatus(doc.id)}
-                      aria-label="重新解析"
+                      onClick={() => void refreshStatus()}
+                      aria-label="刷新状态"
                       className="text-muted-foreground"
                     >
                       <RefreshCw />

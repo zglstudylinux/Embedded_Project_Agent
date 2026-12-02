@@ -21,9 +21,10 @@ export class UsersController {
 
   @Get('me')
   async me(@Req() req: AuthedRequest) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: req.user.sub },
-      select: {
+    const user = await this.prisma.withRetry(() =>
+      this.prisma.user.findUnique({
+        where: { id: req.user.sub },
+        select: {
         id: true,
         phone: true,
         nickname: true,
@@ -31,9 +32,10 @@ export class UsersController {
         avatarUrl: true,
         role: true,
         plan: true,
-        createdAt: true,
-      },
-    });
+          createdAt: true,
+        },
+      }),
+    );
 
     if (!user) return null;
 

@@ -109,19 +109,23 @@ export class AuthService {
 
     const passwordHash = await argon2.hash(params.password, { type: argon2.argon2id });
 
-    const user = await this.prisma.user.create({
-      data: {
-        phone: params.phone,
-        passwordHash,
-        nickname: params.nickname ?? `用户${params.phone.slice(-4)}`,
-      },
-    });
+    const user = await this.prisma.withRetry(() =>
+      this.prisma.user.create({
+        data: {
+          phone: params.phone,
+          passwordHash,
+          nickname: params.nickname ?? `用户${params.phone.slice(-4)}`,
+        },
+      }),
+    );
 
     return this.issueTokens({ sub: user.id, phone: user.phone, role: user.role });
   }
 
   async login(phone: string, password: string): Promise<AuthTokens> {
-    const user = await this.prisma.user.findUnique({ where: { phone } });
+    const user = await this.prisma.withRetry(() =>
+      this.prisma.user.findUnique({ where: { phone } }),
+    );
 
     // 恒定时间：用户不存在时也做一次 hash 校验，避免枚举
     if (!user) {
@@ -133,10 +137,14 @@ export class AuthService {
     const valid = await argon2.verify(user.passwordHash, password);
     if (!valid) throw new UnauthorizedException('手机号或密码错误');
 
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: { lastLoginAt: new Date() },
-    });
+    await this.prisma
+      .withRetry(() =>
+        this.prisma.user.update({
+          where: { id: user.id },
+          data: { lastLoginAt: new Date() },
+        }),
+      )
+      .catch(() => undefined); // 登录时间戳失败不应阻塞登录
 
     return this.issueTokens({ sub: user.id, phone: user.phone, role: user.role });
   }
@@ -158,13 +166,15 @@ export class AuthService {
     const refreshToken = randomBytes(48).toString('base64url');
     const refreshTokenHash = this.hashToken(refreshToken);
 
-    await this.prisma.userSession.create({
-      data: {
-        userId: payload.sub,
-        refreshTokenHash,
-        expiresAt: new Date(Date.now() + REFRESH_TTL_DAYS * 86400_000),
-      },
-    });
+    await this.prisma.withRetry(() =>
+      this.prisma.userSession.create({
+        data: {
+          userId: payload.sub,
+          refreshTokenHash,
+          expiresAt: new Date(Date.now() + REFRESH_TTL_DAYS * 86400_000),
+        },
+      }),
+    );
 
     return { accessToken, refreshToken, expiresIn: 900 };
   }

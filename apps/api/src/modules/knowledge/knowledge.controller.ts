@@ -31,17 +31,19 @@ export class KnowledgeController {
   }
 
   @Post('documents')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 100 * 1024 * 1024 } }))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 200 * 1024 * 1024 } }))
   async upload(
     @UploadedFile() file: Express.Multer.File | undefined,
     @Body('kb') kb: string,
     @Body('kind') kind: string,
+    @Body('tags') tags: string | undefined,
     @Req() req: { user: { sub: string } },
   ) {
     return this.service.upload({
       file,
       kbSlug: kb,
       kind,
+      tags: tags ? tags.split(',').map((t) => t.trim()).filter(Boolean) : [],
       uploadedById: req.user.sub,
     });
   }

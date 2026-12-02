@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
-import { Shield } from 'lucide-react';
+import { Database, FileUp, Shield } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { ContentUploader } from '@/components/admin/content-uploader';
+import { KnowledgeManager } from '@/components/admin/knowledge-manager';
 
 export const metadata: Metadata = {
   title: '管理后台',
@@ -10,7 +11,7 @@ export const metadata: Metadata = {
 
 export default function AdminPage() {
   return (
-    <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6">
+    <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6">
       <Badge variant="outline" className="mb-4 gap-1.5">
         <Shield className="size-3.5 text-primary" />
         管理员
@@ -18,16 +19,34 @@ export default function AdminPage() {
 
       <h1 className="text-2xl font-semibold tracking-tight">管理后台</h1>
       <p className="mt-2 text-sm text-muted-foreground">
-        上传 Markdown 内容，系统会自动解析 frontmatter、生成封面并发布。
-        重传同一 slug 会覆盖更新。
+        维护内容库与知识库。内容用于前台展示，知识库供 Agent 检索。
       </p>
 
-      <section className="mt-8">
-        <h2 className="mb-4 text-sm font-medium text-muted-foreground">内容上传</h2>
+      <section className="mt-10">
+        <div className="mb-4 flex items-center gap-2">
+          <FileUp className="size-4 text-primary" />
+          <h2 className="font-medium">内容上传</h2>
+        </div>
+        <p className="mb-4 text-sm text-muted-foreground">
+          上传 Markdown 内容，系统会自动解析 frontmatter、生成封面并发布。
+          重传同一 slug 会覆盖更新。
+        </p>
         <ContentUploader />
       </section>
 
-      <section className="mt-10 rounded-xl border border-border bg-card/40 p-6">
+      <section className="mt-14">
+        <div className="mb-4 flex items-center gap-2">
+          <Database className="size-4 text-primary" />
+          <h2 className="font-medium">知识库</h2>
+        </div>
+        <p className="mb-4 text-sm text-muted-foreground">
+          上传原理图、芯片手册（PDF）或项目源码（zip）。源码会按函数边界切块并注入
+          文件路径与行号，让 Agent 的回答可以定位到具体代码。
+        </p>
+        <KnowledgeManager />
+      </section>
+
+      <section className="mt-14 rounded-xl border border-border bg-card/40 p-6">
         <h2 className="text-sm font-medium">Frontmatter 规范</h2>
         <pre className="mt-3 overflow-x-auto rounded-lg bg-background p-4 font-mono text-[11px] leading-relaxed text-muted-foreground">
 {`---

@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RagflowClient } from './ragflow.client';
+import { chunksToMarkdown, extractSourceChunks } from './code-chunker';
 
 const KB_SEEDS = [
   {
@@ -74,6 +75,7 @@ export class KnowledgeService {
     file?: Express.Multer.File;
     kbSlug?: string;
     kind?: string;
+    tags?: string[];
     uploadedById: string;
   }) {
     if (!params.file) throw new BadRequestException('未收到文件');
@@ -81,6 +83,18 @@ export class KnowledgeService {
     const kbSlug = params.kbSlug ?? KIND_TO_KB[params.kind ?? 'other'] ?? 'kb-official-projects';
     const base = await this.prisma.knowledgeBase.findUnique({ where: { slug: kbSlug } });
     if (!base) throw new NotFoundException(`知识库 ${kbSlug} 不存在`);
+
+    // 源码 zip 走专用切块流水线
+    if (params.file.originalname.toLowerCase().endsWith('.zip')) {
+      return this.uploadSourceZip({
+        file: params.file,
+        base,
+        kbSlug,
+        kind: params.kind ?? 'source_code',
+        tags: params.tags ?? [],
+        uploadedById: params.uploadedById,
+      });
+    }
 
     const doc = await this.prisma.document.create({
       data: {
@@ -92,6 +106,7 @@ export class KnowledgeService {
         mimeType: params.file.mimetype,
         sizeBytes: params.file.size,
         storageKey: `${kbSlug}/${Date.now()}-${params.file.originalname}`,
+        tags: params.tags ?? [],
         uploadedById: params.uploadedById,
       },
     });
@@ -115,6 +130,86 @@ export class KnowledgeService {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.error(`文档入库失败：${message}`);
+      await this.prisma.document.update({
+        where: { id: doc.id },
+        data: { status: 'failed', errorMessage: message.slice(0, 500) },
+      });
+      throw new BadRequestException(message);
+    }
+  }
+
+  /**
+   * 源码包入库：切块 → 合并为 Markdown → 上传 RAGFlow。
+   *
+   * 源码不能直接丢给 RAGFlow 的通用切块器，否则会切出语义碎片。
+   * 这里先按文件与函数边界切好，块头注入路径与行号。
+   */
+  private async uploadSourceZip(params: {
+    file: Express.Multer.File;
+    base: { id: string; ragflowDatasetId: string };
+    kbSlug: string;
+    kind: string;
+    tags: string[];
+    uploadedById: string;
+  }) {
+    const projectName = params.file.originalname.replace(/\.zip$/i, '');
+
+    const { chunks, files, skipped } = await extractSourceChunks(params.file.buffer);
+
+    this.logger.log(
+      `源码切块完成：${files.length} 个文件 → ${chunks.length} 个代码块` +
+        (skipped.length > 0 ? `（跳过 ${skipped.length} 项）` : ''),
+    );
+
+    const markdown = chunksToMarkdown(chunks, projectName);
+    const documentName = `${projectName}.md`;
+
+    const doc = await this.prisma.document.create({
+      data: {
+        knowledgeBaseId: params.base.id,
+        title: `${projectName}（源码索引）`,
+        kind: params.kind as never,
+        status: 'uploading',
+        fileName: documentName,
+        mimeType: 'text/markdown',
+        sizeBytes: Buffer.byteLength(markdown, 'utf8'),
+        storageKey: `${params.kbSlug}/${Date.now()}-${documentName}`,
+        tags: params.tags,
+        uploadedById: params.uploadedById,
+      },
+    });
+
+    try {
+      const uploaded = await this.ragflow.uploadDocument({
+        datasetId: params.base.ragflowDatasetId,
+        fileName: documentName,
+        buffer: Buffer.from(markdown, 'utf8'),
+        mimeType: 'text/markdown',
+      });
+
+      await this.ragflow.startParsing(params.base.ragflowDatasetId, [uploaded.id]);
+
+      await this.prisma.document.update({
+        where: { id: doc.id },
+        data: {
+          ragflowDocId: uploaded.id,
+          status: 'parsing',
+          chunkCount: chunks.length,
+        },
+      });
+
+      return {
+        id: doc.id,
+        status: 'parsing',
+        indexed: {
+          files: files.length,
+          chunks: chunks.length,
+          skipped: skipped.length,
+        },
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`源码包入库失败：${message}`);
       await this.prisma.document.update({
         where: { id: doc.id },
         data: { status: 'failed', errorMessage: message.slice(0, 500) },
